@@ -2,7 +2,7 @@
 
 [完整DDL与示例种子](schema.sql) · [字段字典](../字段字典.md) · [字段命名调整](../字段命名调整.md) · [数据模型](../数据模型.md)
 
-版本v0.4；MySQL 8.0.16+，InnoDB。共58表，ppb_iam 34、ppb_im 15、ppb_camera 6、ppb_wardrobe 3。schema.sql是单一物理定义；不存在另一份同版本分散DDL。
+版本v0.4；MySQL 8.0.16+，InnoDB。共60表，ppb_iam 36、ppb_im 15、ppb_camera 6、ppb_wardrobe 3（2026-11-28 增 register_invites、mailbox_open_requests）。schema.sql是单一物理定义；不存在另一份同版本分散DDL。
 
 执行顺序：在隔离空库评审schema.sql；文件按库创建表后插入应用/相机菜单角色示例。不创建用户、默认密码或超管。应用主键使用雪花发号，小ID仅作为本文件新库示例保留区。创建首个超管用受控命令。
 

@@ -45,6 +45,9 @@ CREATE TABLE `user_profile` (
   `language_code` VARCHAR(32) COLLATE utf8mb4_bin NOT NULL DEFAULT 'zh-CN' COMMENT '语言',
   `time_zone` VARCHAR(64) COLLATE utf8mb4_bin NOT NULL DEFAULT 'Asia/Shanghai' COMMENT '时区',
   `profile_version` BIGINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '资料事件版本',
+  `recovery_email` VARCHAR(254) DEFAULT NULL COMMENT '辅助邮箱；注册时填并验证，自家域名用户找回密码的验证码可寄到这里',
+  `recovery_email_verified_at` DATETIME DEFAULT NULL COMMENT '辅助邮箱验证时间；空=没填或没验证',
+  `default_org_join_state` TINYINT NOT NULL DEFAULT 0 COMMENT '默认组织落位状态：0=不适用 1=待落位 2=已落位',
   `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间，UTC',
   `update_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间，UTC',
   `deleted_flag` TINYINT NOT NULL DEFAULT 0 COMMENT '软删除标记：0正常 1删除；安全校验必须过滤',
@@ -746,20 +749,73 @@ CREATE TABLE `user_preference` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户偏好KV，不能承载密码/MFA/安全授权策略';
 
 
--- 平台全局KV，禁止写入个人偏好与明文密钥
+-- 平台全局KV，禁止写入个人偏好与明文密钥。
+-- 表名是旧用户域留下的，和用户个人设置无关（个人偏好见 user_preference）。
+-- 2026-11-28 起由 IAM 实现（迁移 000004；设计见《自家邮箱注册与登录即注册设计》）：
+--   - 键集合由代码登记（白名单配置键），值的格式按键在服务层校验；
+--   - 没有行即取缺省；清空=物理删除该行（setting_key 唯一，留软删行会挡住再写）；
+--   - 最早的两个键：register.enabled（注册开关，'true'/'false'，没有行或值不是
+--     'false' 都算开）、register.email_domain_whitelist（外部邮箱建号的域名白名单，
+--     逗号分隔的小写域名，空=不限）；
+--   - id-only 终态：不带业务键列（业务键随 remove-biz-keys 退役）。
 CREATE TABLE `user_setting` (
   `user_setting_id` BIGINT UNSIGNED NOT NULL COMMENT '雪花ID（应用侧生成）',
-  `user_setting_biz_key` VARCHAR(64) COLLATE utf8mb4_bin NOT NULL COMMENT '业务主键',
-  `setting_key` VARCHAR(64) COLLATE utf8mb4_bin NOT NULL COMMENT '白名单配置键',
-  `setting_value` VARCHAR(4096) DEFAULT NULL COMMENT '配置值，纯文本或JSON；服务层验证类型与版本',
   `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `update_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   `deleted_flag` TINYINT NOT NULL DEFAULT 0 COMMENT '软删除标记',
+  `setting_key` VARCHAR(64) COLLATE utf8mb4_bin NOT NULL COMMENT '白名单配置键（键集合由代码登记）',
+  `setting_value` VARCHAR(4096) DEFAULT NULL COMMENT '配置值（纯文本；服务层按键校验格式），NULL=取缺省',
   PRIMARY KEY (`user_setting_id`),
-  UNIQUE KEY `uk_biz_key` (`user_setting_biz_key`),
-  UNIQUE KEY `uk_preference` (`setting_key`),
+  UNIQUE KEY `uk_user_setting_setting_key` (`setting_key`),
   CHECK (deleted_flag IN (0,1))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='平台全局KV，禁止写入个人偏好与明文密钥';
+
+
+-- 注册邀请码（自家邮箱注册与登录即注册，2026-11-28；IAM 迁移 000005）：注册开关
+-- 关闭后凭邀请码注册。由平台管理员签发，缺省一次有效、7 天过期；可设可用次数、
+-- 有效期、备注，可绑定一个邮箱。库里只存邀请码的 HMAC 摘要，明文只在签发那一刻
+-- 返回一次。核销是带条件的更新，和建号同一个事务。
+CREATE TABLE `register_invites` (
+  `register_invite_id` BIGINT UNSIGNED NOT NULL COMMENT '雪花ID（应用侧生成）',
+  `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `update_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  `deleted_flag` TINYINT NOT NULL DEFAULT 0 COMMENT '软删除标记',
+  `invite_code_digest` BINARY(32) NOT NULL COMMENT '邀请码摘要 HMAC-SHA256(密钥, register-invite|码)；不存明文',
+  `invite_status` TINYINT NOT NULL DEFAULT 1 COMMENT '1=有效 2=已撤销 3=已用完',
+  `max_use_count` INT NOT NULL DEFAULT 1 COMMENT '可用次数',
+  `used_count` INT NOT NULL DEFAULT 0 COMMENT '已核销次数',
+  `expires_at` DATETIME DEFAULT NULL COMMENT '失效时间；空=不过期',
+  `bound_email` VARCHAR(254) COLLATE utf8mb4_bin DEFAULT NULL COMMENT '绑定邮箱；空=不限',
+  `creator_admin_id` BIGINT UNSIGNED NOT NULL COMMENT '签发的平台管理员所挂靠的 user.user_id',
+  `remark` VARCHAR(255) DEFAULT NULL COMMENT '备注',
+  PRIMARY KEY (`register_invite_id`),
+  UNIQUE KEY `uk_register_invites_code_digest` (`invite_code_digest`),
+  CHECK (deleted_flag IN (0,1))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='注册邀请码';
+
+
+-- 「应开通邮箱」记录（自家邮箱注册与登录即注册，2026-11-28；IAM 迁移 000006）：
+-- 自家邮箱注册时记下「这个人应该有一个某某地址的邮箱」，随即调邮箱系统开通；
+-- 没办成的留给邮箱系统的对账。一人一行；到了「已开通」就不再变，管理员之后
+-- 删掉这个邮箱也不会被重新开出来。别的来路建出来的账号不写这张表。
+CREATE TABLE `mailbox_open_requests` (
+  `mailbox_open_request_id` BIGINT UNSIGNED NOT NULL COMMENT '雪花ID（应用侧生成）',
+  `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `update_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  `deleted_flag` TINYINT NOT NULL DEFAULT 0 COMMENT '软删除标记',
+  `user_id` BIGINT UNSIGNED NOT NULL COMMENT '全局用户（user.user_id）；一人一行',
+  `local_part` VARCHAR(64) COLLATE utf8mb4_bin NOT NULL COMMENT '邮箱账号名',
+  `domain_name` VARCHAR(253) COLLATE utf8mb4_bin NOT NULL COMMENT '邮箱域名',
+  `request_state` TINYINT NOT NULL DEFAULT 1 COMMENT '1=待开通 2=已开通 3=已取消',
+  `requested_at` DATETIME NOT NULL COMMENT '申请时间（注册提交时）',
+  `opened_at` DATETIME DEFAULT NULL COMMENT '办成时间',
+  `last_failure` VARCHAR(255) DEFAULT NULL COMMENT '最近一次没办成的原因',
+  `attempt_count` INT NOT NULL DEFAULT 0 COMMENT '调用邮箱系统的次数',
+  PRIMARY KEY (`mailbox_open_request_id`),
+  UNIQUE KEY `uk_mailbox_open_requests_user_id` (`user_id`),
+  KEY `idx_mailbox_open_requests_state_id` (`request_state`,`mailbox_open_request_id`),
+  CHECK (deleted_flag IN (0,1))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='应开通邮箱记录';
 
 
 CREATE DATABASE IF NOT EXISTS `ppb_im` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
