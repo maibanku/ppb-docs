@@ -8,7 +8,7 @@
 
 本机跑不起来的那一半是环境：现有的联调编排（`deploy/scripts/e2e.sh`）只认平台替身，控制面发布在 19118。本计划给它加一种「接真实平台」的模式：控制面指向本机在跑的 IAM 和 IM，内部凭据和成员登录态的密钥用平台的，HTTP 面发布到 9118（IAM 和网关找的就是这个口）。
 
-**Tech Stack:** Go 1.26、GORM（SQLite 测试库 / MySQL 线上）、net/http `ServeMux`、grpc-go（调 IAM 的 `IamService`，契约 `contracts-iam`）、pytest 无关；测试用 `testing`。
+**Tech Stack:** Go 1.26、GORM（SQLite 测试库 / MySQL 线上）、net/http `ServeMux`、grpc-go（调 IAM 的 `IamService`，契约 `contracts-iam`）；测试用 `testing`。
 
 **Spec:** `iam/tech/自家邮箱注册与登录即注册设计.md`（v0.3，已批准）第 0 节 D1、5.2「应开通邮箱的记录」「限流和防枚举」「给邮箱系统的内部只读接口」、5.3、5.7、6；`iam/implementation/plans/2026-11-27-signup-own-mailbox-iam-backend.md` 文末「后面四份计划要知道的」里邮箱系统内部接口的约定。
 
