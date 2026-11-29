@@ -16,7 +16,7 @@
   - ppb-gateway：`/Users/pipi-ban/Desktop/code/vscode/ppb-gateway-ws/business-line-login`，分支 `feat/business-line-login`，从 `main`（`06ba9ad`）拉出。任务 1。
   - ppb-base：`/Users/pipi-ban/Desktop/code/vscode/ppb-base-ws/business-line-login`，分支 `feat/business-line-login`，从 `main`（`9d8bc2c`）拉出。任务 2 到 4。**ppb-base 的主检出里有没提交的改动，不要在那里改。**
   - ppb-mail：只有任务 5 要在主检出里放一个不入库的 `.env.local`。
-- ppb-base 的检出是隔离的，底座前端解析兄弟仓靠的是相对路径，所以在容器目录 `ppb-base-ws/` 下给 `ppb-chat`、`ppb-iam`、`ppb-file`、`ppb-camera`、`ppb-mail` 各建一个指向 `../../ppb-<名字>` 的符号链接（只在容器目录里，不入库），再在检出的 `base-manage-web/` 里 `npm ci`。
+- ppb-base 的检出是隔离的，底座前端解析兄弟仓靠的是相对路径，所以在容器目录 `ppb-base-ws/` 下给 `ppb-chat`、`ppb-iam`、`ppb-file`、`ppb-camera`、`ppb-mail` 各建一个指向 `../ppb-<名字>` 的符号链接（只在容器目录里，不入库），再在检出的 `base-manage-web/` 和 `platform-manage-web/` 里各跑一次 `npm ci`（后者不装的话类型检查会把 `vite` 的类型解析丢，报一串隐式 any）。
 - Go 工具链：`export PATH=/Users/pipi-ban/sdk/go1.26.0/bin:/Users/pipi-ban/go/bin:$PATH`、`GOWORK=off`、`GOPRIVATE='github.com/maibanku/*,github.com/ppbchat/*'`、`GOPROXY=https://goproxy.cn,direct`。Node 在 `~/.nvm/versions/node/v24.21.0/bin`。
 - 基线（2026-11-29 在各自的 main 上量过）：网关 `cd service-gateway && go build ./... && go vet ./... && go test ./... -count=1 -timeout 600s` 是 5 个包 ok；底座 `base-manage-web/` 下 `npm run typecheck` 通过、`npm test` 是 23 个文件里 294 个用例过、1 个不过——不过的那个是 `standalone-entry.test.ts`（写死了 iam 插件 13 条路由，实际是 16 条），和这份计划无关，不要去修它，也别让它变多。
 - **合并顺序**（每一步合并都要用户点头）：ppb-iam 的 `feat/business-line-login`（后端和前台两份计划的提交）先合；任务 4 的策略聚合必须在它之后；任务 5 在三个仓都合并之后。
@@ -275,3 +275,12 @@ Expected: 四行，每行的地址和请求里的 `Origin` 一致。
 ## 本计划做完之后
 
 阶段一的全部内容都上了主干、本机也走通了。往外部署之前还有一条硬约束没解决：设计 5.8——会话 Cookie 只属于一个主机，按域名方案上线之前要把登录页和签发者并到同一个主机名下，或者给 Cookie 设父域；本计划所有核对都是按 IP 加端口做的。
+
+## 实施记录（2026-11-30，任务 1–3 做完；4、5 等合并之后做）
+
+- 任务 1–3 做完并各自过了评审，都没合并、没推送：ppb-gateway `3b0b237`；ppb-base `69412f0`、`2a2d6c1`。任务 4、5 要等三个仓的 `feat/business-line-login` 合并之后才能做。
+- 任务 3 的 `iam.yaml` 用新的 IAM 二进制 `-check-config` 通过（带上 `start-all.sh` 会导出的那几个环境变量）。跨源白名单是在一份同形状的临时配置上验的：名单里的两个源都原样回显并允许带凭据，名单外的源不回任何跨源头。
+- 合并之前做过一次隔离彩排，不碰真实栈，代替不了任务 5：
+  - 迁移 6 → 8 在一次性的 MySQL 8.0.45 上（和本机 `ppb-mysql` 同一个镜像、同样的启动参数）从旧版本建的库开始跑通：版本表到 8，展示名全部回填，chat、file、iam、mail 从「逐人分配」改成「公开」（相机原本就是公开），`base` 不动，补上 wardrobe；重复执行不变；回退（手工跑两个 down 文件、`migrate-iam -force 6`）之后再升级也通。
+  - 新的 IAM 对着这个库起得来，邮箱网页的开发客户端 `ppb-mail-web` 登记上了；浏览器从邮箱入口登录，回到了登记的回调地址并换到令牌。
+- 任务 1 的网关限流没有在隔离环境里跑过（那里没有网关），靠任务 5 的第 8 步。
